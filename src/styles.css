@@ -1,0 +1,131 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans Arabic", "Noto Naskh Arabic", "Segoe UI", tahoma, sans-serif;
+  --font-display: "Amiri", "Noto Naskh Arabic", "Times New Roman", serif;
+  --font-mono: ui-monospace, "SFMono-Regular", menlo, consolas, monospace;
+
+  --color-bg: #0c0d0f;
+  --color-elevated: #141518;
+  --color-subtle: #1c1d21;
+  --color-fg: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --color-faint: #71717a;
+  --color-line: #2a2b30;
+  --color-accent: #f4f4f5;
+  --color-ink: #0c0d0f;
+  --color-danger: #e4b4b4;
+
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.75rem;
+}
+
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --motion-quick: 150ms;
+  --motion-fast: 250ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: dark;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html,
+  body {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    min-height: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+
+  h1,
+  h2 {
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background: var(--color-fg);
+    color: var(--color-ink);
+  }
+}
+
+@layer components {
+  .press {
+    transition:
+      opacity var(--motion-quick) var(--ease-smooth-out),
+      background-color var(--motion-quick) var(--ease-smooth-out),
+      transform var(--motion-quick) var(--ease-smooth-out);
+  }
+
+  .press:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .composer-input {
+    field-sizing: content;
+  }
+
+  .drawer-panel {
+    animation: drawer-in var(--motion-fast) var(--ease-smooth-out);
+  }
+
+  .msg-in {
+    animation: msg-in var(--motion-fast) var(--ease-smooth-out);
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer-panel,
+  .msg-in,
+  .press {
+    animation: none;
+    transition: none;
+  }
+}
