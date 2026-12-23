@@ -74,7 +74,7 @@ function TextBlocks({ source }: { source: string }) {
 }
 
 export function MarkdownText({ text }: { text: string }) {
-  const imageMatch = text.match(/^!\[([^\]]*)\]\((data:image\/[^;]+;base64,[^)]+)\)\$/);
+  const imageMatch = text.match(/^!(?:\[([^\]]*)\])?\((data:image\/[^;]+;base64,[^)]+)\)\$/);
   if (imageMatch) {
     const alt = imageMatch[1] || "صورة من الغلام";
     const src = imageMatch[2];
