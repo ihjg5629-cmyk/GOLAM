@@ -81,10 +81,12 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const apiKey =
+        const apiKey = (
           process.env.GEMINI_API_KEY ||
           process.env.VITE_GEMINI_API_KEY ||
-          process.env.API_KEY;
+          process.env.API_KEY ||
+          ""
+        ).trim();
 
         if (!apiKey) {
           return Response.json(
@@ -137,8 +139,9 @@ export const Route = createFileRoute("/api/chat")({
             });
 
             if (!imgRes.ok) {
+              const errText = await imgRes.text();
               return Response.json(
-                { error: "ما قدر الغلام يرسم الصورة الحين. جرّب وصف ثاني" },
+                { error: `خطأ الصورة (${imgRes.status}): ${errText.slice(0, 150)}` },
                 { status: 502 }
               );
             }
@@ -172,9 +175,9 @@ export const Route = createFileRoute("/api/chat")({
               { error: "ما طلعت الصورة. جرّب توضح الوصف أكثر" },
               { status: 502 }
             );
-          } catch {
+          } catch (e) {
             return Response.json(
-              { error: "صار خطأ أثناء رسم الصورة. جرّب مرة ثانية" },
+              { error: `خطأ شبكة الصورة: ${String(e).slice(0, 100)}` },
               { status: 502 }
             );
           }
@@ -196,7 +199,7 @@ export const Route = createFileRoute("/api/chat")({
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              systemInstruction: {
+              system_instruction: {
                 parts: [{ text: SYSTEM }],
               },
               contents,
@@ -205,16 +208,17 @@ export const Route = createFileRoute("/api/chat")({
               },
             }),
           });
-        } catch {
+        } catch (e) {
           return Response.json(
-            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية" },
+            { error: `خطأ اتصال: ${String(e).slice(0, 100)}` },
             { status: 502 }
           );
         }
 
         if (!upstream.ok || !upstream.body) {
+          const errBody = await upstream.text().catch(() => "");
           return Response.json(
-            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية" },
+            { error: `خطأ جوجل (${upstream.status}): ${errBody.slice(0, 150)}` },
             { status: 502 }
           );
         }
