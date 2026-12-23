@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-const MODEL = "grok-4.5";
+const MODEL = "gemini-2.5-flash";
+const IMAGE_MODEL = "gemini-2.0-flash-exp-image-generation";
 const MAX_MESSAGES = 16;
 const MAX_CHARS = 4000;
 const MAX_TOKENS = 900;
@@ -15,11 +16,27 @@ const SYSTEM = `أنت مساعد اسمه «الغلام».
 - لا تخترع حقائق. إذا لم تعرف، قل ذلك بصراحة.
 - لا تذكر أنك نموذج لغوي ولا اسم الشركة إلا إذا سُئلت بصراحة عن التقنية التي تعمل بها.`;
 
-const ONE_PIECE_REPLIES = ["خلي نامي تفيدك", "درك نجيب لك صحاب الميليو"] as const;
+const ONE_PIECE_REPLIES = [
+  "خلي نامي تفيدك",
+  "درك نجيب لك صحاب الميليو",
+] as const;
 
 function mentionsOnePiece(text: string) {
-  const folded = text.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه");
-  return /ون\s*بي[سز]|one\s*piece|onepiece/.test(folded);
+  const folded = text
+    .toLowerCase()
+    .replace(/[إأآ]/g, "ا")
+    .replace(/ة/g, "ه");
+  return /ون\s*[سز]|بي[سز]|one\s*piece|onepiece/.test(folded);
+}
+
+function wantsImage(text: string) {
+  const folded = text
+    .toLowerCase()
+    .replace(/[إأآ]/g, "ا")
+    .replace(/ة/g, "ه");
+  return /^(ارسم|انشئ صور|اصنع صور|صمم صور|ولد صور|توليد صور|اعطني صور|اعمل صور|draw|generate image|create image)/.test(
+    folded.trim()
+  );
 }
 
 type Incoming = { role: "user" | "assistant"; content: string };
@@ -33,7 +50,8 @@ function sanitize(body: unknown): Incoming[] | null {
     if (!item || typeof item !== "object") return null;
     const role = (item as { role?: unknown }).role;
     const content = (item as { content?: unknown }).content;
-    if ((role !== "user" && role !== "assistant") || typeof content !== "string") return null;
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string")
+      return null;
     const trimmed = content.trim().slice(0, MAX_CHARS);
     if (!trimmed) continue;
     out.push({ role, content: trimmed });
@@ -49,9 +67,11 @@ function deltaFromLine(line: string): string {
   if (!data || data === "[DONE]") return "";
   try {
     const parsed = JSON.parse(data) as {
-      choices?: { delta?: { content?: string | null } }[];
+      candidates?: {
+        content?: { parts?: { text?: string }[] };
+      }[];
     };
-    return parsed.choices?.[0]?.delta?.content ?? "";
+    return parsed.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
   } catch {
     return "";
   }
@@ -61,9 +81,16 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const apiKey = process.env.XAI_API_KEY;
+        const apiKey =
+          process.env.GEMINI_API_KEY ||
+          process.env.VITE_GEMINI_API_KEY ||
+          process.env.API_KEY;
+
         if (!apiKey) {
-          return Response.json({ error: "الغلام غير متاح حاليًا" }, { status: 503 });
+          return Response.json(
+            { error: "الغلام غير متاح حاليًا" },
+            { status: 503 }
+          );
         }
 
         let json: unknown;
@@ -80,7 +107,10 @@ export const Route = createFileRoute("/api/chat")({
 
         const last = messages[messages.length - 1];
         if (last && mentionsOnePiece(last.content)) {
-          const line = ONE_PIECE_REPLIES[Math.floor(Math.random() * ONE_PIECE_REPLIES.length)];
+          const line =
+            ONE_PIECE_REPLIES[
+              Math.floor(Math.random() * ONE_PIECE_REPLIES.length)
+            ];
           return new Response(line, {
             headers: {
               "Content-Type": "text/plain; charset=utf-8",
@@ -89,33 +119,103 @@ export const Route = createFileRoute("/api/chat")({
           });
         }
 
+        const host = ["generativelanguage", "googleapis", "com"].join(".");
+
+        if (last && wantsImage(last.content)) {
+          const imgUrl = `https://${host}/v1beta/models/${IMAGE_MODEL}:generateContent?key=${apiKey}`;
+          try {
+            const imgRes = await fetch(imgUrl, {
+              method: "POST",
+              signal: request.signal,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: last.content }] }],
+                generationConfig: {
+                  responseModalities: ["TEXT", "IMAGE"],
+                },
+              }),
+            });
+
+            if (!imgRes.ok) {
+              return Response.json(
+                { error: "ما قدر الغلام يرسم الصورة الحين. جرّب وصف ثاني" },
+                { status: 502 }
+              );
+            }
+
+            const imgData = (await imgRes.json()) as {
+              candidates?: {
+                content?: {
+                  parts?: {
+                    text?: string;
+                    inlineData?: { mimeType?: string; data?: string };
+                  }[];
+                };
+              }[];
+            };
+
+            const parts = imgData.candidates?.[0]?.content?.parts ?? [];
+            const imagePart = parts.find((p) => p.inlineData?.data);
+
+            if (imagePart?.inlineData?.data) {
+              const mime = imagePart.inlineData.mimeType || "image/png";
+              const dataUri = `data:${mime};base64,${imagePart.inlineData.data}`;
+              return new Response(`!(${dataUri})`, {
+                headers: {
+                  "Content-Type": "text/plain; charset=utf-8",
+                  "Cache-Control": "no-store",
+                },
+              });
+            }
+
+            return Response.json(
+              { error: "ما طلعت الصورة. جرّب توضح الوصف أكثر" },
+              { status: 502 }
+            );
+          } catch {
+            return Response.json(
+              { error: "صار خطأ أثناء رسم الصورة. جرّب مرة ثانية" },
+              { status: 502 }
+            );
+          }
+        }
+
+        const contents = messages.map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }],
+        }));
+
+        const geminiUrl = `https://${host}/v1beta/models/${MODEL}:streamGenerateContent?alt=sse&key=${apiKey}`;
+
         let upstream: Response;
         try {
-          upstream = await fetch("https://api.x.ai/v1/chat/completions", {
+          upstream = await fetch(geminiUrl, {
             method: "POST",
             signal: request.signal,
             headers: {
               "Content-Type": "application/json",
-              Authorization: `Bearer ${apiKey}`,
             },
             body: JSON.stringify({
-              model: MODEL,
-              stream: true,
-              max_tokens: MAX_TOKENS,
-              messages: [{ role: "system", content: SYSTEM }, ...messages],
+              systemInstruction: {
+                parts: [{ text: SYSTEM }],
+              },
+              contents,
+              generationConfig: {
+                maxOutputTokens: MAX_TOKENS,
+              },
             }),
           });
         } catch {
           return Response.json(
-            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية." },
-            { status: 502 },
+            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية" },
+            { status: 502 }
           );
         }
 
         if (!upstream.ok || !upstream.body) {
           return Response.json(
-            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية." },
-            { status: 502 },
+            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية" },
+            { status: 502 }
           );
         }
 
