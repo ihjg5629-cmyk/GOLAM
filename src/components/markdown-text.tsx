@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-function Inline({ text }: { text: string }) {
-  const re = /(\*\*[^*]+?\*\*|`[^`]+`)/g;
+function inline(text: string) {
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
   const nodes: ReactNode[] = [];
   let last = 0;
   let match: RegExpExecArray | null;
@@ -17,13 +17,13 @@ function Inline({ text }: { text: string }) {
           className="rounded-xs bg-subtle px-1 font-mono text-sm text-fg"
         >
           {token.slice(1, -1)}
-        </code>,
+        </code>
       );
     } else {
       nodes.push(
         <strong key={key} className="font-semibold">
           {token.slice(2, -2)}
-        </strong>,
+        </strong>
       );
     }
     last = match.index + token.length;
@@ -34,11 +34,11 @@ function Inline({ text }: { text: string }) {
 }
 
 function TextBlocks({ source }: { source: string }) {
-  const chunks = source.split(/\n{2,}/).filter((chunk) => chunk.trim().length > 0);
+  const blocks = source.split(/\n{2,}/).filter((part) => part.trim().length > 0);
   return (
     <>
-      {chunks.map((chunk, index) => {
-        const lines = chunk.split("\n");
+      {blocks.map((part, index) => {
+        const lines = part.split("\n");
         const bullet = lines.every((line) => /^[-*]\s+/.test(line.trim()));
         const ordered = lines.every((line) => /^\d+[.)]\s+/.test(line.trim()));
         if (bullet || ordered) {
@@ -50,7 +50,7 @@ function TextBlocks({ source }: { source: string }) {
             >
               {lines.map((line, lineIndex) => (
                 <li key={lineIndex}>
-                  <Inline text={line.replace(/^([-*]|\d+[.)])\s+/, "")} />
+                  {inline(line.replace(/^([-*]|\d+[.)])\s+/, ""))}
                 </li>
               ))}
             </List>
@@ -59,13 +59,13 @@ function TextBlocks({ source }: { source: string }) {
         if (/^#{1,3}\s+/.test(lines[0] ?? "")) {
           return (
             <h2 key={index} className="font-display text-lg leading-snug text-fg">
-              <Inline text={(lines[0] ?? "").replace(/^#{1,3}\s+/, "")} />
+              {inline((lines[0] ?? "").replace(/^#{1,3}\s+/, ""))}
             </h2>
           );
         }
         return (
           <p key={index}>
-            <Inline text={chunk} />
+            {inline(part)}
           </p>
         );
       })}
@@ -74,20 +74,42 @@ function TextBlocks({ source }: { source: string }) {
 }
 
 export function MarkdownText({ text }: { text: string }) {
+  const imageMatch = text.match(/^!\[([^\]]*)\]\((data:image\/[^;]+;base64,[^)]+)\)\$/);
+  if (imageMatch) {
+    const alt = imageMatch[1] || "صورة من الغلام";
+    const src = imageMatch[2];
+    return (
+      <div className="my-2 flex flex-col gap-2">
+        <img
+          src={src}
+          alt={alt}
+          className="max-h-96 w-auto rounded-lg border border-subtle object-contain"
+        />
+        <a
+          href={src}
+          download="ghoulam-image.png"
+          className="w-fit rounded-md bg-subtle px-3 py-1.5 text-xs text-fg hover:opacity-80"
+        >
+          تحميل الصورة
+        </a>
+      </div>
+    );
+  }
+
   const parts = text.split("```");
   return (
     <div className="space-y-3 whitespace-pre-wrap text-base leading-relaxed">
       {parts.map((part, index) => {
         if (index % 2 === 1) {
           const newline = part.indexOf("\n");
-          const body = newline === -1 ? part : part.slice(newline + 1);
+          const code = newline === -1 ? part : part.slice(newline + 1);
           return (
             <pre
               key={index}
               dir="ltr"
               className="overflow-x-auto rounded-md bg-subtle p-4 font-mono text-sm leading-relaxed text-fg"
             >
-              <code>{body.replace(/\n$/, "")}</code>
+              <code>{code.replace(/\n$/, "")}</code>
             </pre>
           );
         }
