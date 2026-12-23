@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-const MODEL = "gemini-2.5-flash";
-const IMAGE_MODEL = "gemini-2.0-flash-exp-image-generation";
+const MODEL = "gemini-3.5-flash-lite";
+const IMAGE_MODEL = "gemini-3.1-flash-lite-image";
 const MAX_MESSAGES = 16;
 const MAX_CHARS = 4000;
 const MAX_TOKENS = 900;
