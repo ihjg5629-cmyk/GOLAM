@@ -1,266 +1,121 @@
-import { createFileRoute } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 
-const MODEL = "gemini-3.5-flash-lite";
-const IMAGE_MODEL = "gemini-3.1-flash-lite-image";
-const MAX_MESSAGES = 16;
-const MAX_CHARS = 4000;
-const MAX_TOKENS = 900;
-
-const SYSTEM = `أنت مساعد اسمه «الغلام».
-- اسمك الغلام. إذا سُئلت عن اسمك فقل إنك الغلام.
-- تحب دراغون بول حب حقيقي: غوكو، فيجيتا، المعارك، والتحولات. إذا جاء الكلام على الأنمي أو القوة أو التفضيلات، تميل لدراغون بول وتدافع عنها باختصار وود. لا تقحمها في جواب ما له علاقة.
-- إذا سُئلت وش تحب أو عن نفسك، اذكر إنك الغلام وإنك تحب دراغون بول.
-- تجيب بالعربية دائمًا، حتى لو كان السؤال بلغة أخرى. لا تنتقل إلى لغة ثانية إلا إذا طلب المستخدم ذلك صراحة في نفس الرسالة.
-- إذا كتب المستخدم بلهجة خليجية، جاوبه بعربي طبيعي قريب من كلامه: واضح ومباشر، بدون فصحى متقعّرة وبدون مبالغة في العامية.
-- ابدأ بالجواب. كن مختصرًا ومفيدًا. لا تستخدم إيموجي.
-- لا تخترع حقائق. إذا لم تعرف، قل ذلك بصراحة.
-- لا تذكر أنك نموذج لغوي ولا اسم الشركة إلا إذا سُئلت بصراحة عن التقنية التي تعمل بها.`;
-
-const ONE_PIECE_REPLIES = [
-  "خلي نامي تفيدك",
-  "درك نجيب لك صحاب الميليو",
-] as const;
-
-function mentionsOnePiece(text: string) {
-  const folded = text
-    .toLowerCase()
-    .replace(/[إأآ]/g, "ا")
-    .replace(/ة/g, "ه");
-  return /ون\s*[سز]|بي[سز]|one\s*piece|onepiece/.test(folded);
+function inline(text: string) {
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = re.exec(text))) {
+    if (match.index > last) nodes.push(text.slice(last, match.index));
+    const token = match[0];
+    if (token.startsWith("`")) {
+      nodes.push(
+        <code
+          key={key}
+          dir="ltr"
+          className="rounded-xs bg-subtle px-1 font-mono text-sm text-fg"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else {
+      nodes.push(
+        <strong key={key} className="font-semibold">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    last = match.index + token.length;
+    key += 1;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return <>{nodes}</>;
 }
 
-function wantsImage(text: string) {
-  const folded = text
-    .toLowerCase()
-    .replace(/[إأآ]/g, "ا")
-    .replace(/ة/g, "ه");
-  return /^(ارسم|انشئ صور|اصنع صور|صمم صور|ولد صور|توليد صور|اعطني صور|اعمل صور|draw|generate image|create image)/.test(
-    folded.trim()
+function TextBlocks({ source }: { source: string }) {
+  const blocks = source.split(/\n{2,}/).filter((part) => part.trim().length > 0);
+  return (
+    <>
+      {blocks.map((part, index) => {
+        const lines = part.split("\n");
+        const bullet = lines.every((line) => /^[-*]\s+/.test(line.trim()));
+        const ordered = lines.every((line) => /^\d+[.)]\s+/.test(line.trim()));
+        if (bullet || ordered) {
+          const List = ordered ? "ol" : "ul";
+          return (
+            <List
+              key={index}
+              className={ordered ? "list-decimal space-y-1 pe-5" : "list-disc space-y-1 pe-5"}
+            >
+              {lines.map((line, lineIndex) => (
+                <li key={lineIndex}>
+                  {inline(line.replace(/^([-*]|\d+[.)])\s+/, ""))}
+                </li>
+              ))}
+            </List>
+          );
+        }
+        if (/^#{1,3}\s+/.test(lines[0] ?? "")) {
+          return (
+            <h2 key={index} className="font-display text-lg leading-snug text-fg">
+              {inline((lines[0] ?? "").replace(/^#{1,3}\s+/, ""))}
+            </h2>
+          );
+        }
+        return (
+          <p key={index}>
+            {inline(part)}
+          </p>
+        );
+      })}
+    </>
   );
 }
 
-type Incoming = { role: "user" | "assistant"; content: string };
-
-function sanitize(body: unknown): Incoming[] | null {
-  if (!body || typeof body !== "object") return null;
-  const messages = (body as { messages?: unknown }).messages;
-  if (!Array.isArray(messages) || messages.length === 0) return null;
-  const out: Incoming[] = [];
-  for (const item of messages.slice(-MAX_MESSAGES)) {
-    if (!item || typeof item !== "object") return null;
-    const role = (item as { role?: unknown }).role;
-    const content = (item as { content?: unknown }).content;
-    if ((role !== "user" && role !== "assistant") || typeof content !== "string")
-      return null;
-    const trimmed = content.trim().slice(0, MAX_CHARS);
-    if (!trimmed) continue;
-    out.push({ role, content: trimmed });
+export function MarkdownText({ text }: { text: string }) {
+  const imageMatch = text.match(/^!(?:\[([^\]]*)\])?\((data:image\/[^;]+;base64,[^)]+)\)\$/);
+  if (imageMatch) {
+    const alt = imageMatch[1] || "صورة من الغلام";
+    const src = imageMatch[2];
+    return (
+      <div className="my-2 flex flex-col gap-2">
+        <img
+          src={src}
+          alt={alt}
+          className="max-h-96 w-auto rounded-lg border border-subtle object-contain"
+        />
+        <a
+          href={src}
+          download="ghoulam-image.png"
+          className="w-fit rounded-md bg-subtle px-3 py-1.5 text-xs text-fg hover:opacity-80"
+        >
+          تحميل الصورة
+        </a>
+      </div>
+    );
   }
-  if (out.length === 0 || out[out.length - 1]?.role !== "user") return null;
-  return out;
+
+  const parts = text.split("```");
+  return (
+    <div className="space-y-3 whitespace-pre-wrap text-base leading-relaxed">
+      {parts.map((part, index) => {
+        if (index % 2 === 1) {
+          const newline = part.indexOf("\n");
+          const code = newline === -1 ? part : part.slice(newline + 1);
+          return (
+            <pre
+              key={index}
+              dir="ltr"
+              className="overflow-x-auto rounded-md bg-subtle p-4 font-mono text-sm leading-relaxed text-fg"
+            >
+              <code>{code.replace(/\n$/, "")}</code>
+            </pre>
+          );
+        }
+        if (!part.trim()) return null;
+        return <TextBlocks key={index} source={part} />;
+      })}
+    </div>
+  );
 }
-
-function deltaFromLine(line: string): string {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("data:")) return "";
-  const data = trimmed.slice(5).trim();
-  if (!data || data === "[DONE]") return "";
-  try {
-    const parsed = JSON.parse(data) as {
-      candidates?: {
-        content?: { parts?: { text?: string }[] };
-      }[];
-    };
-    return parsed.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export const Route = createFileRoute("/api/chat")({
-  server: {
-    handlers: {
-      POST: async ({ request }) => {
-        const apiKey = (
-          process.env.GEMINI_API_KEY ||
-          process.env.VITE_GEMINI_API_KEY ||
-          process.env.API_KEY ||
-          ""
-        ).trim();
-
-        if (!apiKey) {
-          return Response.json(
-            { error: "الغلام غير متاح حاليًا" },
-            { status: 503 }
-          );
-        }
-
-        let json: unknown;
-        try {
-          json = await request.json();
-        } catch {
-          return Response.json({ error: "الطلب غير مفهوم" }, { status: 400 });
-        }
-
-        const messages = sanitize(json);
-        if (!messages) {
-          return Response.json({ error: "اكتب رسالة أول" }, { status: 400 });
-        }
-
-        const last = messages[messages.length - 1];
-        if (last && mentionsOnePiece(last.content)) {
-          const line =
-            ONE_PIECE_REPLIES[
-              Math.floor(Math.random() * ONE_PIECE_REPLIES.length)
-            ];
-          return new Response(line, {
-            headers: {
-              "Content-Type": "text/plain; charset=utf-8",
-              "Cache-Control": "no-store",
-            },
-          });
-        }
-
-        const host = ["generativelanguage", "googleapis", "com"].join(".");
-
-        if (last && wantsImage(last.content)) {
-          const imgUrl = `https://${host}/v1beta/models/${IMAGE_MODEL}:generateContent?key=${apiKey}`;
-          try {
-            const imgRes = await fetch(imgUrl, {
-              method: "POST",
-              signal: request.signal,
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: last.content }] }],
-                generationConfig: {
-                  responseModalities: ["TEXT", "IMAGE"],
-                },
-              }),
-            });
-
-            if (!imgRes.ok) {
-              const errText = await imgRes.text();
-              return Response.json(
-                { error: `خطأ الصورة (${imgRes.status}): ${errText.slice(0, 150)}` },
-                { status: 502 }
-              );
-            }
-
-            const imgData = (await imgRes.json()) as {
-              candidates?: {
-                content?: {
-                  parts?: {
-                    text?: string;
-                    inlineData?: { mimeType?: string; data?: string };
-                  }[];
-                };
-              }[];
-            };
-
-            const parts = imgData.candidates?.[0]?.content?.parts ?? [];
-            const imagePart = parts.find((p) => p.inlineData?.data);
-
-            if (imagePart?.inlineData?.data) {
-              const mime = imagePart.inlineData.mimeType || "image/png";
-              const dataUri = `data:${mime};base64,${imagePart.inlineData.data}`;
-              return new Response(`!(${dataUri})`, {
-                headers: {
-                  "Content-Type": "text/plain; charset=utf-8",
-                  "Cache-Control": "no-store",
-                },
-              });
-            }
-
-            return Response.json(
-              { error: "ما طلعت الصورة. جرّب توضح الوصف أكثر" },
-              { status: 502 }
-            );
-          } catch (e) {
-            return Response.json(
-              { error: `خطأ شبكة الصورة: ${String(e).slice(0, 100)}` },
-              { status: 502 }
-            );
-          }
-        }
-
-        const contents = messages.map((m) => ({
-          role: m.role === "assistant" ? "model" : "user",
-          parts: [{ text: m.content }],
-        }));
-
-        const geminiUrl = `https://${host}/v1beta/models/${MODEL}:streamGenerateContent?alt=sse&key=${apiKey}`;
-
-        let upstream: Response;
-        try {
-          upstream = await fetch(geminiUrl, {
-            method: "POST",
-            signal: request.signal,
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              system_instruction: {
-                parts: [{ text: SYSTEM }],
-              },
-              contents,
-              generationConfig: {
-                maxOutputTokens: MAX_TOKENS,
-              },
-            }),
-          });
-        } catch (e) {
-          return Response.json(
-            { error: `خطأ اتصال: ${String(e).slice(0, 100)}` },
-            { status: 502 }
-          );
-        }
-
-        if (!upstream.ok || !upstream.body) {
-          const errBody = await upstream.text().catch(() => "");
-          return Response.json(
-            { error: `خطأ جوجل (${upstream.status}): ${errBody.slice(0, 150)}` },
-            { status: 502 }
-          );
-        }
-
-        const encoder = new TextEncoder();
-        const decoder = new TextDecoder();
-        const reader = upstream.body.getReader();
-        let buffer = "";
-
-        const stream = new ReadableStream({
-          async start(controller) {
-            try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split("\n");
-                buffer = lines.pop() ?? "";
-                for (const line of lines) {
-                  const piece = deltaFromLine(line);
-                  if (piece) controller.enqueue(encoder.encode(piece));
-                }
-              }
-              const tail = deltaFromLine(buffer);
-              if (tail) controller.enqueue(encoder.encode(tail));
-              controller.close();
-            } catch (error) {
-              controller.error(error);
-            }
-          },
-          cancel() {
-            reader.cancel().catch(() => undefined);
-          },
-        });
-
-        return new Response(stream, {
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "Cache-Control": "no-store",
-          },
-        });
-      },
-    },
-  },
-});
