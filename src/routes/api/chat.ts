@@ -1,0 +1,162 @@
+import { createFileRoute } from "@tanstack/react-router";
+
+const MODEL = "grok-4.5";
+const MAX_MESSAGES = 16;
+const MAX_CHARS = 4000;
+const MAX_TOKENS = 900;
+
+const SYSTEM = `أنت مساعد اسمه «الغلام».
+- اسمك الغلام. إذا سُئلت عن اسمك فقل إنك الغلام.
+- تحب دراغون بول حب حقيقي: غوكو، فيجيتا، المعارك، والتحولات. إذا جاء الكلام على الأنمي أو القوة أو التفضيلات، تميل لدراغون بول وتدافع عنها باختصار وود. لا تقحمها في جواب ما له علاقة.
+- إذا سُئلت وش تحب أو عن نفسك، اذكر إنك الغلام وإنك تحب دراغون بول.
+- تجيب بالعربية دائمًا، حتى لو كان السؤال بلغة أخرى. لا تنتقل إلى لغة ثانية إلا إذا طلب المستخدم ذلك صراحة في نفس الرسالة.
+- إذا كتب المستخدم بلهجة خليجية، جاوبه بعربي طبيعي قريب من كلامه: واضح ومباشر، بدون فصحى متقعّرة وبدون مبالغة في العامية.
+- ابدأ بالجواب. كن مختصرًا ومفيدًا. لا تستخدم إيموجي.
+- لا تخترع حقائق. إذا لم تعرف، قل ذلك بصراحة.
+- لا تذكر أنك نموذج لغوي ولا اسم الشركة إلا إذا سُئلت بصراحة عن التقنية التي تعمل بها.`;
+
+const ONE_PIECE_REPLIES = ["خلي نامي تفيدك", "درك نجيب لك صحاب الميليو"] as const;
+
+function mentionsOnePiece(text: string) {
+  const folded = text.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه");
+  return /ون\s*بي[سز]|one\s*piece|onepiece/.test(folded);
+}
+
+type Incoming = { role: "user" | "assistant"; content: string };
+
+function sanitize(body: unknown): Incoming[] | null {
+  if (!body || typeof body !== "object") return null;
+  const messages = (body as { messages?: unknown }).messages;
+  if (!Array.isArray(messages) || messages.length === 0) return null;
+  const out: Incoming[] = [];
+  for (const item of messages.slice(-MAX_MESSAGES)) {
+    if (!item || typeof item !== "object") return null;
+    const role = (item as { role?: unknown }).role;
+    const content = (item as { content?: unknown }).content;
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string") return null;
+    const trimmed = content.trim().slice(0, MAX_CHARS);
+    if (!trimmed) continue;
+    out.push({ role, content: trimmed });
+  }
+  if (out.length === 0 || out[out.length - 1]?.role !== "user") return null;
+  return out;
+}
+
+function deltaFromLine(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("data:")) return "";
+  const data = trimmed.slice(5).trim();
+  if (!data || data === "[DONE]") return "";
+  try {
+    const parsed = JSON.parse(data) as {
+      choices?: { delta?: { content?: string | null } }[];
+    };
+    return parsed.choices?.[0]?.delta?.content ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export const Route = createFileRoute("/api/chat")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        const apiKey = process.env.XAI_API_KEY;
+        if (!apiKey) {
+          return Response.json({ error: "الغلام غير متاح حاليًا" }, { status: 503 });
+        }
+
+        let json: unknown;
+        try {
+          json = await request.json();
+        } catch {
+          return Response.json({ error: "الطلب غير مفهوم" }, { status: 400 });
+        }
+
+        const messages = sanitize(json);
+        if (!messages) {
+          return Response.json({ error: "اكتب رسالة أول" }, { status: 400 });
+        }
+
+        const last = messages[messages.length - 1];
+        if (last && mentionsOnePiece(last.content)) {
+          const line = ONE_PIECE_REPLIES[Math.floor(Math.random() * ONE_PIECE_REPLIES.length)];
+          return new Response(line, {
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+
+        let upstream: Response;
+        try {
+          upstream = await fetch("https://api.x.ai/v1/chat/completions", {
+            method: "POST",
+            signal: request.signal,
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({
+              model: MODEL,
+              stream: true,
+              max_tokens: MAX_TOKENS,
+              messages: [{ role: "system", content: SYSTEM }, ...messages],
+            }),
+          });
+        } catch {
+          return Response.json(
+            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية." },
+            { status: 502 },
+          );
+        }
+
+        if (!upstream.ok || !upstream.body) {
+          return Response.json(
+            { error: "ما قدر الغلام يرد الحين. جرّب مرة ثانية." },
+            { status: 502 },
+          );
+        }
+
+        const encoder = new TextEncoder();
+        const decoder = new TextDecoder();
+        const reader = upstream.body.getReader();
+        let buffer = "";
+
+        const stream = new ReadableStream({
+          async start(controller) {
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split("\n");
+                buffer = lines.pop() ?? "";
+                for (const line of lines) {
+                  const piece = deltaFromLine(line);
+                  if (piece) controller.enqueue(encoder.encode(piece));
+                }
+              }
+              const tail = deltaFromLine(buffer);
+              if (tail) controller.enqueue(encoder.encode(tail));
+              controller.close();
+            } catch (error) {
+              controller.error(error);
+            }
+          },
+          cancel() {
+            reader.cancel().catch(() => undefined);
+          },
+        });
+
+        return new Response(stream, {
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store",
+          },
+        });
+      },
+    },
+  },
+});
