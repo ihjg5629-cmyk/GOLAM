@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 const MODEL = "gemini-3.5-flash-lite";
-const IMAGE_MODEL = "gemini-3.1-flash-lite-image";
 const MAX_MESSAGES = 16;
 const MAX_CHARS = 4000;
 const MAX_TOKENS = 900;
@@ -124,57 +123,70 @@ export const Route = createFileRoute("/api/chat")({
         const host = ["generativelanguage", "googleapis", "com"].join(".");
 
         if (last && wantsImage(last.content)) {
-          const imgUrl = `https://${host}/v1beta/models/${IMAGE_MODEL}:generateContent?key=${apiKey}`;
           try {
-            const imgRes = await fetch(imgUrl, {
-              method: "POST",
+            // 1. ترجمة طلب الصورة إلى وصف إنجليزي دقيق عبر Gemini مجاناً
+            let englishPrompt = last.content;
+            try {
+              const transRes = await fetch(
+                `https://${host}/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
+                {
+                  method: "POST",
+                  signal: request.signal,
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    contents: [
+                      {
+                        parts: [
+                          {
+                            text: `Translate this image request into a detailed English image generation prompt (output ONLY the English prompt, nothing else): "${last.content}"`,
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+                }
+              );
+              if (transRes.ok) {
+                const transData = (await transRes.json()) as {
+                  candidates?: {
+                    content?: { parts?: { text?: string }[] };
+                  }[];
+                };
+                const translated =
+                  transData.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+                if (translated) englishPrompt = translated;
+              }
+            } catch {
+              // في حال تعذرت الترجمة نستخدم النص الأصلي مباشرة
+            }
+
+            // 2. توليد الصورة مجاناً عبر Pollinations.ai وتحويلها إلى base64
+            const encodedPrompt = encodeURIComponent(englishPrompt);
+            const randomSeed = Math.floor(Math.random() * 1000000);
+            const freeImgUrl = `https://pollinations.ai{encodedPrompt}?width=1024&height=1024&seed=${randomSeed}&model=flux&nologo=true`;
+
+            const imgRes = await fetch(freeImgUrl, {
               signal: request.signal,
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: last.content }] }],
-                generationConfig: {
-                  responseModalities: ["TEXT", "IMAGE"],
-                },
-              }),
             });
 
             if (!imgRes.ok) {
-              const errText = await imgRes.text();
               return Response.json(
-                { error: `خطأ الصورة (${imgRes.status}): ${errText.slice(0, 150)}` },
+                { error: "تعذر توليد الصورة حالياً، جرّب مرة أخرى" },
                 { status: 502 }
               );
             }
 
-            const imgData = (await imgRes.json()) as {
-              candidates?: {
-                content?: {
-                  parts?: {
-                    text?: string;
-                    inlineData?: { mimeType?: string; data?: string };
-                  }[];
-                };
-              }[];
-            };
+            const arrayBuffer = await imgRes.arrayBuffer();
+            const base64Data = Buffer.from(arrayBuffer).toString("base64");
+            const mime = imgRes.headers.get("content-type") || "image/jpeg";
+            const dataUri = `data:${mime};base64,${base64Data}`;
 
-            const parts = imgData.candidates?.[0]?.content?.parts ?? [];
-            const imagePart = parts.find((p) => p.inlineData?.data);
-
-            if (imagePart?.inlineData?.data) {
-              const mime = imagePart.inlineData.mimeType || "image/png";
-              const dataUri = `data:${mime};base64,${imagePart.inlineData.data}`;
-              return new Response(`!(${dataUri})`, {
-                headers: {
-                  "Content-Type": "text/plain; charset=utf-8",
-                  "Cache-Control": "no-store",
-                },
-              });
-            }
-
-            return Response.json(
-              { error: "ما طلعت الصورة. جرّب توضح الوصف أكثر" },
-              { status: 502 }
-            );
+            return new Response(`!(${dataUri})`, {
+              headers: {
+                "Content-Type": "text/plain; charset=utf-8",
+                "Cache-Control": "no-store",
+              },
+            });
           } catch (e) {
             return Response.json(
               { error: `خطأ شبكة الصورة: ${String(e).slice(0, 100)}` },
