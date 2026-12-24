@@ -124,11 +124,11 @@ export function ChatApp() {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const active = threads.find((thread) => thread.id === activeId) ?? null;
+    const active = threads.find((thread) => thread.id === activeId);
   const messages = active?.messages ?? [];
 
   useEffect(() => {
-    void useChatStore.persist.rehydrate();
+    void useChatStore?.persist?.rehydrate?.();
   }, []);
 
   useEffect(() => {
@@ -136,8 +136,7 @@ export function ChatApp() {
     if (!node) return;
     node.scrollTop = node.scrollHeight;
   }, [messages, streaming]);
-
-  useEffect(() => {
+  
     if (!drawer) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setDrawer(false);
