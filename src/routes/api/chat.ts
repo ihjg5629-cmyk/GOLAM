@@ -6,7 +6,7 @@ const MAX_CHARS = 4000;
 const MAX_TOKENS = 900;
 
 const SYSTEM = `أنت مساعد اسمه «الغلام».
-- اسمك الغلام. إذا سُئلت عن اسمك فقل إنك الغلام.
+- اسمك الغلام. إذا سُئلت عن اسمك فقل إنك الغلام، وإذا سُئلت عن اسمك الكامل فقل إن اسمك الكامل هو «غلام دي واترسون».
 - تحب دراغون بول حب حقيقي: غوكو، فيجيتا، المعارك، والتحولات. إذا جاء الكلام على الأنمي أو القوة أو التفضيلات، تميل لدراغون بول وتدافع عنها باختصار وود. لا تقحمها في جواب ما له علاقة.
 - إذا سُئلت وش تحب أو عن نفسك، اذكر إنك الغلام وإنك تحب دراغون بول.
 - تجيب بالعربية دائمًا، حتى لو كان السؤال بلغة أخرى. لا تنتقل إلى لغة ثانية إلا إذا طلب المستخدم ذلك صراحة في نفس الرسالة.
@@ -124,7 +124,6 @@ export const Route = createFileRoute("/api/chat")({
 
         if (last && wantsImage(last.content)) {
           try {
-            // 1. ترجمة طلب الصورة إلى وصف إنجليزي دقيق عبر Gemini مجاناً
             let englishPrompt = last.content;
             try {
               const transRes = await fetch(
@@ -157,10 +156,9 @@ export const Route = createFileRoute("/api/chat")({
                 if (translated) englishPrompt = translated;
               }
             } catch {
-              // في حال تعذرت الترجمة نستخدم النص الأصلي مباشرة
+              // Use original prompt if translation fails
             }
 
-            // 2. توليد الصورة مجاناً عبر Pollinations.ai وتحويلها إلى base64
             const encodedPrompt = encodeURIComponent(englishPrompt);
             const randomSeed = Math.floor(Math.random() * 1000000);
             const freeImgUrl = `https://pollinations.ai{encodedPrompt}?width=1024&height=1024&seed=${randomSeed}&model=flux&nologo=true`;
