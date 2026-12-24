@@ -161,8 +161,9 @@ export const Route = createFileRoute("/api/chat")({
 
             const encodedPrompt = encodeURIComponent(englishPrompt);
             const randomSeed = Math.floor(Math.random() * 1000000);
-            const freeImgUrl = `https://pollinations.ai{encodedPrompt}?width=1024&height=1024&seed=${randomSeed}&model=flux&nologo=true`;
-
+                        const imgHost = ["image", "pollinations", "ai"].join(".");
+            const freeImgUrl = `https://${imgHost}/prompt/${encodedPrompt}?width=1024&height=1024&seed=${randomSeed}&model=flux&nologo=true`;
+            
             const imgRes = await fetch(freeImgUrl, {
               signal: request.signal,
             });
